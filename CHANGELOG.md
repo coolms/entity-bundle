@@ -3,14 +3,98 @@
 All notable changes to `coolms/entity-bundle` are recorded here.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
-Versioning is described in `CONTRIBUTING.md` -- read it before assuming what a
-major number means here.
+Versioning is described in the [CoolMS contributing guide](https://github.com/coolms/.github/blob/develop/CONTRIBUTING.md)
+-- read it before assuming what a major number means here.
 
 !! Entries dated before 2026-09-01 were **reconstructed** from tags and commit
 history when this file was created. Every entry after that is written in the
 same commit as the change it describes.
 
-## Unreleased
+## 2.0.0-alpha6 - 2026-10-17
+
+### Changed: every coolms requirement names the release this one is built against
+
+coolms/core 2.0.0-alpha4, coolms/core-bundle 2.0.0-alpha7, coolms/entity
+2.0.0-alpha5 and coolms/entity-application 2.0.0-alpha3, or later. At `^2.0`
+the lowest versions still used their earlier namespaces, and coolms/entity
+before 2.0.0-alpha5 has no read guard, so an older sibling installed beside
+this release would leave classes undefined.
+
+### Fixed: the bundle alone compiles, and every alias it declares resolves
+
+Four aliases named classes nothing registered -- the alias registry, the field
+descriptor, the entity alias resolver and the virtual-field registry -- and the
+alias resolver's repository registry had no binding at all, so an application
+that installs the bundle without its own scan of the entity packages failed to
+compile as soon as anything asked for one of them. The extension now registers
+each target beside its alias.
+
+### Added: no runtime fields when no Field package is installed
+
+coolms/entity declares two ports the Field family fills: the runtime field
+schema and the field metadata. Without a Field package nothing bound them, and
+the schema lookup and the schema provider could not be built. The bundle now
+binds both to `CoolMS\Entity\Bundle\Field\NoRuntimeFields` -- no record-defined
+fields, no metadata, no file overrides -- only for a port no other package has
+bound, so an installed Field package always wins.
+
+### Added: a default read guard that refuses every record
+
+The bundle registers `CoolMS\Entity\Security\NoRecordIsReadable` and aliases
+`RecordReadGuardInterface` to it. Every template read of a record asks that
+guard -- the default entity resolver, and the alias resolver and widgets when
+they are enabled -- so a host that declares nothing renders every record as
+unavailable, never as fully readable. A host points the alias at its own guard
+to say what a template may read.
+
+The alias reaches only what the container builds. A resolver or widget a host
+constructs by hand gets its own built-in default, `NoRecordIsReadable`, whatever
+the alias names -- it fails closed -- so pass the guard to it yourself.
+
+## 2.0.0-alpha5 - 2026-10-09
+
+### Changed: the entity template widgets are off unless the application enables them
+
+Whether a site offers `{widget:entity:find}` and `{widget:entity:findAll}` is now
+decided in one place, this bundle's configuration:
+
+```yaml
+entity:
+    template_widgets: true   # default false
+```
+
+With the switch on, the bundle registers both renderers itself. With it off, the
+default, neither reaches dtmpl's widget registry, including when an application's
+own service glob over `coolms/entity-application` registers them. That glob used
+to be how they were enabled, and it no longer is. A template that calls either
+widget with the switch off renders nothing in its place, as for any widget the
+registry does not know.
+
+An application that relies on the two widgets sets `template_widgets: true`.
+
+### Fixed: a module's entity factories are served with autoconfiguration off
+
+`EntityFactoryRegistrationTrait::registerEntityFactory()` registered the
+module's factory locator autoconfigured and left its `container.service_locator`
+tag to autoconfiguration, which adds it to every `ServiceLocator` in a
+full-stack application. That tag is what turns the inline factory definitions
+into the lazy factories a locator serves, so in an application with
+autoconfiguration off the first `get()` failed. The locator now carries the tag
+itself. An application that autoconfigures sees no change.
+
+### Fixed: an application whose default entity manager is not named `central` compiles
+
+`ExtrasFieldMappingDriver` and `TraitMappingDriver` decorated
+`doctrine.orm.central_metadata_driver`, a name written into the bundle. An
+application with any other default manager, such as the `default` that a stock
+DoctrineBundle configuration gives, failed to compile, because decorating a
+service that does not exist is an error. Both now decorate the metadata driver
+of the application's default entity manager, read from
+`doctrine.default_entity_manager`. With no metadata driver at all, the two are
+removed rather than left to fail the build. An application whose default manager
+is `central` sees no change.
+
+## 2.0.0-alpha4 - 2026-10-07
 
 ### Removed
 

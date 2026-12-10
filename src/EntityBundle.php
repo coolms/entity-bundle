@@ -6,8 +6,10 @@ namespace CoolMS\Entity\Bundle;
 
 use CoolMS\Core\Bundle\AbstractCoolmsBundle;
 use CoolMS\Entity\Bundle\DependencyInjection\Compiler\ExtrasInfrastructurePass;
+use CoolMS\Entity\Bundle\DependencyInjection\Compiler\FieldSchemaSourceFallbackPass;
 use CoolMS\Entity\Bundle\DependencyInjection\Compiler\FilterFieldContributorPass;
 use CoolMS\Entity\Bundle\DependencyInjection\Compiler\ResolveTargetEntityPass;
+use CoolMS\Entity\Bundle\DependencyInjection\Compiler\TemplateWidgetSwitchPass;
 use CoolMS\Entity\Bundle\DependencyInjection\Compiler\VirtualFieldServicesPass;
 use CoolMS\Entity\Bundle\DependencyInjection\Extension;
 use CoolMS\Entity\Field\FilterFieldContributorInterface;
@@ -46,6 +48,8 @@ class EntityBundle extends AbstractCoolmsBundle
         // autoconfigures FilterPredicateContributorInterface and injects the
         // tagged services into the visitor itself.
         $container->addCompilerPass(new VirtualFieldServicesPass());
+        // The field-schema port, bound to no runtime fields when no Field package has bound it.
+        $container->addCompilerPass(new FieldSchemaSourceFallbackPass());
         // Priority 50 is load-bearing, not decoration. The pass re-adds the
         // `doctrine.event_listener` tags that the `App\` glob strips off
         // ExtrasValidationListener, and DoctrineBundle's
@@ -65,6 +69,11 @@ class EntityBundle extends AbstractCoolmsBundle
         // re-registers the provider after bundle extensions and silently
         // discards their setArgument() calls.
         $container->addCompilerPass(new FilterFieldContributorPass());
+        // Priority 10, between autoconfiguration (100), which tags every widget
+        // renderer an application's glob registers, and dtmpl's
+        // WidgetRegistryPass (0), which collects the tags. At 0 the order would
+        // fall to bundle registration order.
+        $container->addCompilerPass(new TemplateWidgetSwitchPass(), PassConfig::TYPE_BEFORE_OPTIMIZATION, 10);
     }
 
     public function getContainerExtension(): Extension

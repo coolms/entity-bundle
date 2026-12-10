@@ -8,8 +8,10 @@ use CoolMS\Dtmpl\Validation\AliasResolverInterface;
 use CoolMS\Entity\Application\Field\ReflectionEntityFieldDescriptor;
 use CoolMS\Entity\Application\Resolver\RepositoryEntityAliasResolver;
 use CoolMS\Entity\Application\Serializer\ExtrasFlatteningNormalizer;
+use CoolMS\Entity\Application\TaggedRepositoryRegistry;
 use CoolMS\Entity\Bundle\ApiPlatform\Metadata\ExtrasPropertyMetadataFactory;
 use CoolMS\Entity\Bundle\ApiPlatform\Metadata\ExtrasPropertyNameCollectionFactory;
+use CoolMS\Entity\Bundle\DependencyInjection\Compiler\TemplateWidgetSwitchPass;
 use CoolMS\Entity\Bundle\Dtmpl\TemplateAliasResolver;
 use CoolMS\Entity\Bundle\Factory\EntityFactoryFactory;
 use CoolMS\Entity\Contract\EntityTypeSchemaContributorInterface;
@@ -23,9 +25,12 @@ use CoolMS\Entity\Factory\EntityFactoryFactoryInterface;
 use CoolMS\Entity\Field\EntityFieldDescriptorInterface;
 use CoolMS\Entity\Registry\EntityAliasRegistry;
 use CoolMS\Entity\Registry\EntityAliasRegistryInterface;
+use CoolMS\Entity\Registry\RepositoryRegistryInterface;
 use CoolMS\Entity\Repository\EntitySchemaProviderInterface;
 use CoolMS\Entity\Resolver\EntityAliasResolverInterface;
 use CoolMS\Entity\Resolver\EntityResolverInterface;
+use CoolMS\Entity\Security\NoRecordIsReadable;
+use CoolMS\Entity\Security\RecordReadGuardInterface;
 use CoolMS\Entity\Service\EntitySchemaLookup;
 use CoolMS\Entity\VirtualField\VirtualFieldRegistry;
 use CoolMS\Entity\VirtualField\VirtualFieldRegistryInterface;
@@ -59,6 +64,12 @@ final class Extension extends BaseExtension
         // Author-facing entity-alias registry
         // (ClassMeta-driven). Bundles that ship dynamic alias sources
         // can override the alias to point at a composite implementation.
+        //
+        // Every alias here has its target registered beside it. An alias to a
+        // class nothing registers compiles only where the application scans the
+        // entity packages itself; one that installs the bundle alone failed on
+        // four of them (measured 2026-10-16, a bundle-only kernel).
+        $container->autowire(ClassMetaEntityAliasRegistry::class)->setAutoconfigured(true)->setPublic(false);
         $container->setAlias(EntityAliasRegistryInterface::class, ClassMetaEntityAliasRegistry::class);
 
         // The template validator's `@alias` dictionary, answered from the
@@ -69,12 +80,24 @@ final class Extension extends BaseExtension
         $container->setAlias(AliasResolverInterface::class, TemplateAliasResolver::class);
 
         // Reflection-based entity field descriptor.
+        $container->autowire(ReflectionEntityFieldDescriptor::class)->setAutoconfigured(true)->setPublic(false);
         $container->setAlias(EntityFieldDescriptorInterface::class, ReflectionEntityFieldDescriptor::class);
 
-        // entity:find / entity:findAll widget adapter.
+        // entity:find / entity:findAll widget adapter, and the repositories it
+        // reads from: every service tagged coolms.entity_repository, by entity type.
+        $container->autowire(TaggedRepositoryRegistry::class)->setAutoconfigured(true)->setPublic(false);
+        $container->setAlias(RepositoryRegistryInterface::class, TaggedRepositoryRegistry::class);
+        $container->autowire(RepositoryEntityAliasResolver::class)->setAutoconfigured(true)->setPublic(false);
         $container->setAlias(EntityAliasResolverInterface::class, RepositoryEntityAliasResolver::class);
 
-        // Virtual-field registry.
+        // The read guard every template read of a record asks. The default refuses every record and every
+        // predicate, so a host that declares nothing renders every record as unavailable, never as fully
+        // readable; a host points this alias at its own guard.
+        $container->register(NoRecordIsReadable::class);
+        $container->setAlias(RecordReadGuardInterface::class, NoRecordIsReadable::class);
+
+        // Virtual-field registry. Its providers are bound by VirtualFieldServicesPass.
+        $container->autowire(VirtualFieldRegistry::class)->setPublic(false);
         $container->setAlias(VirtualFieldRegistryInterface::class, VirtualFieldRegistry::class);
 
         // Entity resolvers are collected into EntityResolverChain by this tag.
@@ -105,6 +128,19 @@ final class Extension extends BaseExtension
             'coolms.entity.extras_validation.exclude',
             $config['extras_validation']['exclude'],
         );
+
+        // The entity template widgets: registered here, and only when the
+        // application enabled them. With the switch off, TemplateWidgetSwitchPass
+        // also takes the widget tag off any definition of the two renderers that
+        // an application's own service glob made.
+        $container->setParameter(TemplateWidgetSwitchPass::PARAMETER, $config['template_widgets']);
+        if (true === $config['template_widgets']) {
+            foreach (TemplateWidgetSwitchPass::RENDERERS as $renderer) {
+                $container->register($renderer)
+                    ->setAutowired(true)
+                    ->addTag(TemplateWidgetSwitchPass::WIDGET_TAG);
+            }
+        }
 
         $this->registerEntityFactories($container);
         $this->registerExtrasInfrastructure($container);
@@ -158,14 +194,13 @@ final class Extension extends BaseExtension
         $container->setAlias(EntitySchemaProviderInterface::class, DoctrineEntitySchemaProvider::class)
             ->setPublic(false);
 
-        // ExtrasFieldMappingDriver decorates the central metadata driver to
-        // surface generated v_{name} virtual columns for non-Extras aliased
-        // entities. Uses DBAL Connection (not ORM repo) to avoid circular
+        // ExtrasFieldMappingDriver decorates the default entity manager's metadata
+        // driver (ExtrasInfrastructurePass names it) to surface generated
+        // v_{name} virtual columns for non-Extras aliased entities. Uses DBAL Connection (not ORM repo) to avoid circular
         // dependency with ORM (which needs metadata to boot). NamingStrategy
         // transforms the field name to its physical column form (snake_case
         // under the project's UnderscoreNamingStrategy).
         $container->register(ExtrasFieldMappingDriver::class)
-            ->setDecoratedService('doctrine.orm.central_metadata_driver', null, 0)
             ->setArgument('$delegate', new Reference('.inner'))
             ->setArgument('$aliasRegistry', new Reference(EntityAliasRegistry::class))
             ->setArgument('$namingStrategy', new Reference('doctrine.orm.naming_strategy.underscore'))
@@ -183,7 +218,6 @@ final class Extension extends BaseExtension
         // v_{name} columns -- but a tie decided by definition order is the kind
         // of thing that changes silently when a file moves.
         $container->register(TraitMappingDriver::class)
-            ->setDecoratedService('doctrine.orm.central_metadata_driver', null, 10)
             ->setArgument('$delegate', new Reference('.inner'))
             ->setAutowired(false)
             ->setAutoconfigured(false)
