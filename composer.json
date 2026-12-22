@@ -21,7 +21,7 @@
     },
     "require": {
         "php": "^8.5",
-        "api-platform/core": "^4.2 || ^5.0",
+        "api-platform/core": "^4.2 || ^5.1",
         "coolms/core": "^2.0.0-alpha4",
         "coolms/core-bundle": "^2.0.0-alpha7",
         "coolms/dtmpl": "^2.2",
